@@ -1,0 +1,690 @@
+import tkinter as tk
+from tkinter import messagebox, ttk,filedialog
+import mysql.connector
+import string
+import hashlib
+import pandas as pd
+import matplotlib.pyplot as plt
+from tkinter.font import Font
+from PIL import Image, ImageTk
+
+# Connect to MySQL
+try:
+    conn = mysql.connector.connect(
+        host="localhost",
+        user="root",
+        password="Sowmya#11",
+        database="portfoliodb"
+    )
+    cursor = conn.cursor()
+except mysql.connector.Error as err:
+    messagebox.showerror("Database Error", f"Error connecting to database: {err}")
+    exit()
+
+# Cute Color Scheme
+BG_COLOR = "#FFF5F5"  # Very light pink
+SECONDARY_COLOR = "#FFD1DC"  # Light pink
+ACCENT_COLOR = "#FF85A2"  # Medium pink
+TEXT_COLOR = "#5A5A5A"  # Dark gray
+HEADER_COLOR = "#FF4785"  # Bright pink
+BUTTON_COLOR = "#FF85A2"  # Medium pink
+BUTTON_HOVER = "#FF9EB7"  # Lighter pink
+ACTIVE_BG = "#FFB6C1"  # Light active color
+
+# Fonts
+HEADER_FONT = ("Comic Sans MS", 20, "bold")
+BUTTON_FONT = ("Verdana", 10)
+TEXT_FONT = ("Arial Rounded MT Bold", 10)
+LABEL_FONT = ("Arial Rounded MT Bold", 11)
+
+# Utility Functions
+def is_strong_password(password):
+    return (len(password) >= 8 and
+            any(c.isupper() for c in password) and
+            any(c.islower() for c in password) and
+            any(c.isdigit() for c in password) and
+            any(c in string.punctuation for c in password))
+
+def hash_password(password):
+    return hashlib.sha256(password.encode()).hexdigest()
+
+def create_cute_button(parent, text, command, width=20, height=1):
+    btn = tk.Button(parent,
+                   text=text,
+                   command=command,
+                   width=width,
+                   height=height,
+                   bg=BUTTON_COLOR,
+                   fg="white",
+                   activebackground=BUTTON_HOVER,
+                   relief=tk.RAISED,
+                   borderwidth=0,
+                   font=BUTTON_FONT,
+                   cursor="hand2")
+    btn.config(highlightbackground=ACCENT_COLOR)
+    return btn
+
+def create_rounded_entry(parent, width=30, show=None):
+    entry = tk.Entry(parent,
+                    width=width,
+                    font=TEXT_FONT,
+                    bg="white",
+                    fg=TEXT_COLOR,
+                    relief=tk.FLAT,
+                    highlightthickness=1,
+                    highlightcolor=ACCENT_COLOR,
+                    highlightbackground="#E0E0E0",
+                    show=show if show else "")
+    return entry
+
+def create_rounded_text(parent, height=10, width=50):
+    text = tk.Text(parent,
+                  height=height,
+                  width=width,
+                  font=TEXT_FONT,
+                  bg="white",
+                  fg=TEXT_COLOR,
+                  relief=tk.FLAT,
+                  padx=10,
+                  pady=10,
+                  highlightthickness=1,
+                  highlightcolor=ACCENT_COLOR,
+                  highlightbackground="#E0E0E0")
+    return text
+
+def create_scrollbar(parent, widget):
+    scrollbar = ttk.Scrollbar(parent, orient="vertical", command=widget.yview)
+    widget.config(yscrollcommand=scrollbar.set)
+    return scrollbar
+
+# ------- Editor Functions -----------
+def open_field_editor(root, user_id, field_name):
+    win = tk.Toplevel(root)
+    win.title(f"Edit {field_name}")
+    win.configure(bg=BG_COLOR)
+    win.geometry("600x400")
+    
+    # Add some padding around the window
+    main_frame = tk.Frame(win, bg=BG_COLOR, padx=20, pady=20)
+    main_frame.pack(fill=tk.BOTH, expand=True)
+
+    # Header with cute styling
+    header = tk.Label(main_frame, 
+                     text=f"Edit {field_name}", 
+                     font=HEADER_FONT, 
+                     bg=BG_COLOR, 
+                     fg=HEADER_COLOR)
+    header.pack(pady=(0, 20))
+
+    # Text frame with scrollbar
+    text_frame = tk.Frame(main_frame, bg=BG_COLOR)
+    text_frame.pack(fill=tk.BOTH, expand=True)
+
+    text_box = create_rounded_text(text_frame, height=10, width=50)
+    text_box.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+    scrollbar = create_scrollbar(text_frame, text_box)
+    scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+    # Load existing content
+    try:
+        cursor.execute(f"SELECT {field_name.lower()} FROM Portfolio WHERE user_id = %s", (user_id,))
+        result = cursor.fetchone()
+        if result and result[0]:
+            text_box.insert(tk.END, result[0])
+    except mysql.connector.Error as err:
+        messagebox.showerror("Database Error", f"Error loading data: {err}")
+
+    # Button frame with cute buttons
+    button_frame = tk.Frame(main_frame, bg=BG_COLOR, pady=20)
+    button_frame.pack()
+
+    def save_field():
+        content = text_box.get("1.0", tk.END).strip()
+        try:
+            cursor.execute(f"SELECT user_id FROM Portfolio WHERE user_id = %s", (user_id,))
+            exists = cursor.fetchone()
+            if exists:
+                cursor.execute(f"UPDATE Portfolio SET {field_name.lower()} = %s WHERE user_id = %s", (content, user_id))
+            else:
+                cursor.execute(f"INSERT INTO Portfolio (user_id, {field_name.lower()}) VALUES (%s, %s)", (user_id, content))
+            conn.commit()
+            messagebox.showinfo("Saved", f"{field_name} updated successfully!")
+            win.destroy()
+        except mysql.connector.Error as err:
+            messagebox.showerror("Database Error", f"Error saving data: {err}")
+
+    create_cute_button(button_frame, "💾 Save", save_field, width=15).pack(side=tk.LEFT, padx=10)
+    create_cute_button(button_frame, "❌ Cancel", win.destroy, width=15).pack(side=tk.LEFT, padx=10)
+
+def open_crud_editor(root, user_id, table_name, field_name):
+    win = tk.Toplevel(root)
+    win.title(f"Manage {field_name.capitalize()}")
+    win.configure(bg=BG_COLOR)
+    win.geometry("700x600")
+    
+    main_frame = tk.Frame(win, bg=BG_COLOR, padx=20, pady=20)
+    main_frame.pack(fill=tk.BOTH, expand=True)
+
+    # Cute header
+    tk.Label(main_frame, 
+            text=f"✨ Manage {field_name.capitalize()} ✨",
+            font=HEADER_FONT, 
+            bg=BG_COLOR, 
+            fg=HEADER_COLOR).grid(row=0, column=0, columnspan=2, pady=10)
+
+    # Entry Frame with cute styling
+    entry_frame = tk.Frame(main_frame, bg=BG_COLOR, padx=10, pady=10)
+    entry_frame.grid(row=1, column=0, columnspan=2, pady=10, sticky="ew")
+
+    tk.Label(entry_frame, 
+            text="Year:", 
+            bg=BG_COLOR, 
+            fg=TEXT_COLOR,
+            font=LABEL_FONT).grid(row=0, column=0, sticky="e", padx=5, pady=5)
+    year_entry = create_rounded_entry(entry_frame, width=20)
+    year_entry.grid(row=0, column=1, padx=5, pady=5)
+
+    tk.Label(entry_frame, 
+            text=f"{field_name.capitalize()}:", 
+            bg=BG_COLOR, 
+            fg=TEXT_COLOR,
+            font=LABEL_FONT).grid(row=1, column=0, sticky="e", padx=5, pady=5)
+    field_entry = create_rounded_entry(entry_frame, width=40)
+    field_entry.grid(row=1, column=1, padx=5, pady=5)
+
+    # Define the functions before creating buttons
+    def add_entry():
+        year = year_entry.get()
+        value = field_entry.get()
+        
+        if year.isdigit() and value:
+            try:
+                cursor.execute(f"SELECT {field_name} FROM {table_name} WHERE user_id = %s", (user_id,))
+                result = cursor.fetchall()
+                result_list = [x[0].strip().lower() for x in result if x[0]]
+
+                if value.strip().lower() not in result_list:
+                    cursor.execute(
+                        f"INSERT INTO {table_name} (user_id, year, {field_name}) VALUES (%s, %s, %s)",
+                        (user_id, int(year), value)
+                    )
+                    conn.commit()
+                    refresh_list()
+                else:
+                    messagebox.showwarning("Duplicate Entry", f"Found a duplicate entry.\nEntry not added")
+
+                year_entry.delete(0, tk.END)
+                field_entry.delete(0, tk.END)
+            except Exception as e:
+                messagebox.showerror("Error", str(e))
+        else:
+            messagebox.showwarning("Input Error", f"Please enter a valid year and {field_name}.")
+
+
+    def update_selected():
+        selection = listbox.curselection()
+        if selection:
+            item_text = listbox.get(selection[0])
+            entry_id = int(item_text.split(" - ")[0])
+            new_year = year_entry.get()
+            new_value = field_entry.get()
+            if messagebox.askyesno("Confirm Update", "Do you want to update this entry?"):
+                if new_year.isdigit() and new_value:
+                    cursor.execute(f"UPDATE {table_name} SET year = %s, {field_name} = %s WHERE id = %s", (int(new_year), new_value, entry_id))
+                    conn.commit()
+                    refresh_list()
+                    year_entry.delete(0, tk.END)
+                    field_entry.delete(0, tk.END)
+                else:
+                    messagebox.showwarning("Input Error", f"Please enter a valid year and {field_name}.")
+
+    def delete_selected():
+        selection = listbox.curselection()
+        if selection:
+            item_text = listbox.get(selection[0])
+            entry_id = int(item_text.split(" - ")[0])
+            if messagebox.askyesno("Confirm Delete", "Do you want to delete this entry?"):
+                cursor.execute(f"DELETE FROM {table_name} WHERE id = %s", (entry_id,))
+                conn.commit()
+                refresh_list()
+
+    def show_graph():
+        cursor.execute(f"SELECT year FROM {table_name} WHERE user_id = %s", (user_id,))
+        years = [row[0] for row in cursor.fetchall()]
+        if not years:
+            messagebox.showinfo("No Data", f"No {field_name} data to show.")
+            return
+        df = pd.DataFrame(years, columns=["Year"])
+        year_counts = df["Year"].value_counts().sort_index()
+        plt.figure(figsize=(6,4))
+        year_counts.plot(kind='bar', title=f"{field_name.capitalize()} per Year", xlabel="Year", ylabel=f"Number of {field_name.capitalize()}")
+        plt.tight_layout()
+        plt.show()
+
+    # Button Frame with cute buttons
+    button_frame = tk.Frame(main_frame, bg=BG_COLOR, pady=10)
+    button_frame.grid(row=2, column=0, columnspan=2, pady=10)
+
+    create_cute_button(button_frame, f"➕ Add {field_name.capitalize()}", add_entry, width=20).grid(row=0, column=0, padx=5, pady=5)
+    create_cute_button(button_frame, "🔄 Update Selected", update_selected, width=20).grid(row=0, column=1, padx=5, pady=5)
+    create_cute_button(button_frame, "🗑️ Delete Selected", delete_selected, width=20).grid(row=1, column=0, padx=5, pady=5)
+    btn_graph=create_cute_button(button_frame, "📊 Show Graph", show_graph, width=20)
+    btn_graph.grid(row=1, column=1, padx=5, pady=5)
+
+    # Listbox Frame with Scrollbar
+    list_frame = tk.Frame(main_frame, bg=BG_COLOR)
+    list_frame.grid(row=3, column=0, columnspan=2, pady=10, sticky="nsew")
+
+    # Configure grid weights to make listbox expand
+    main_frame.grid_rowconfigure(3, weight=1)
+    main_frame.grid_columnconfigure(0, weight=1)
+    main_frame.grid_columnconfigure(1, weight=1)
+
+    # Use ttk for better looking scrollbar
+    scrollbar = ttk.Scrollbar(list_frame)
+    scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+    listbox = tk.Listbox(list_frame, 
+                        width=60, 
+                        height=10, 
+                        font=TEXT_FONT, 
+                        fg=TEXT_COLOR,
+                        selectbackground=ACCENT_COLOR,
+                        selectforeground="white",
+                        activestyle="none",
+                        relief=tk.FLAT,
+                        highlightthickness=1,
+                        highlightcolor=ACCENT_COLOR,
+                        highlightbackground="#E0E0E0")
+    listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+    scrollbar.config(command=listbox.yview)
+
+    def refresh_list():
+        listbox.delete(0, tk.END)
+        cursor.execute(f"SELECT id, year, {field_name} FROM {table_name} WHERE user_id = %s", (user_id,))
+        for row in cursor.fetchall():
+            listbox.insert(tk.END, f"{row[0]} - {row[1]}: {row[2]}")
+            
+    refresh_list()
+
+def open_skills_editor(root, user_id):
+    open_crud_editor(root, user_id, "Skills", "skill")
+
+def open_projects_editor(root, user_id):
+    open_crud_editor(root, user_id, "Projects", "project")
+
+def open_achievements_editor(root, user_id):
+    open_crud_editor(root, user_id, "Achievements", "achievement")
+
+def show_progress(root, user_id):
+    win = tk.Toplevel(root)
+    win.title("Your Portfolio")
+    win.configure(bg=BG_COLOR)
+    win.geometry("400x400")
+
+    main_frame = tk.Frame(win, bg=BG_COLOR, padx=20, pady=20)
+    main_frame.pack(fill=tk.BOTH, expand=True)
+
+    main_frame.grid_rowconfigure(1, weight=1)  
+    main_frame.grid_columnconfigure(0, weight=1)
+    main_frame.grid_columnconfigure(1, weight=1)
+
+    header = tk.Label(main_frame,
+                      text="📊 Your Portfolio",
+                      font=HEADER_FONT,
+                      bg=BG_COLOR,
+                      fg=HEADER_COLOR)
+    header.grid(row=0, column=0, pady=(0, 20), columnspan=2)
+
+    text_frame = tk.Frame(main_frame, bg=BG_COLOR)
+    text_frame.grid(row=1, column=0, columnspan=2, sticky="nsew")
+
+    text_box = create_rounded_text(text_frame, height=15, width=60)
+    text_box.grid(row=0, column=0, sticky="nsew")
+
+    scrollbar = create_scrollbar(text_frame, text_box)
+    scrollbar.grid(row=0, column=1, sticky="ns")
+
+    text_frame.grid_rowconfigure(0, weight=1)
+    text_frame.grid_columnconfigure(0, weight=1)
+
+    def insert_section(title, query):
+        text_box.insert(tk.END, f'\n{title}\n', 'bold') 
+        cursor.execute(query, (user_id,))
+        results = cursor.fetchall()
+        emails=[]
+        numbers=[]
+        address=[]
+        if title == 'CONTACT DETAILS:':
+            for result in results:
+                lines = result[0].split('\n')
+                for line in lines:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    if line.isdigit() or (line.startswith('+') and line[1:].isdigit()):
+                        numbers.append(line)
+                    elif '@' in line:
+                        emails.append(line)
+                    else:
+                        address.append(line)
+
+            text_box.insert(tk.END, 'Contact Number:\n', 'bold')
+            for line in numbers:
+                text_box.insert(tk.END, f'{line}\n')
+
+            text_box.insert(tk.END, 'Mail:\n', 'bold')
+            for line in emails:
+                text_box.insert(tk.END, f'{line}\n')
+
+            text_box.insert(tk.END, 'Address:\n', 'bold')
+            for line in address:
+                text_box.insert(tk.END, f'{line}\n')
+
+            
+        else:
+            for result in results:
+                text_box.insert(tk.END, f'{result[0]}\n')
+
+    insert_section('OBJECTIVE:', 'SELECT objective FROM portfolio WHERE user_id=%s')
+    insert_section('CONTACT DETAILS:', 'SELECT contact FROM portfolio WHERE user_id=%s')
+    insert_section('ACHIEVEMENTS:', 'SELECT achievement FROM achievements WHERE user_id=%s')
+    insert_section('SKILLS:', 'SELECT skill FROM skills WHERE user_id=%s')
+    insert_section('PROJECTS:', 'SELECT project FROM projects WHERE user_id=%s')
+
+    text_box.config(state='disabled')
+
+    # Button Frame
+    btn_frame = tk.Frame(main_frame, bg=BG_COLOR, pady=20)
+    btn_frame.grid(row=2, column=0, columnspan=2)
+
+    def save_file():
+        save_name = filedialog.asksaveasfilename(
+            initialdir='./',
+            title='Save Portfolio',
+            filetypes=(('Text Files', '*.txt'), ('All Files', '*.*'))
+        )
+        if save_name:
+            with open(save_name, 'w') as f:
+                f.write(text_box.get('1.0',END))
+
+    create_cute_button(btn_frame, '💾 Download', save_file, width=15).grid(pady=5,padx=5,row=0,column=0)
+    create_cute_button(btn_frame, "✔️ Close", win.destroy, width=15).grid(pady=5,padx=5,row=0,column=1)
+
+    
+# ---------------------- Class ----------------------------
+
+class LoginApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("✨ Portfolio Management System ✨")
+        self.root.geometry("500x700")
+        self.root.configure(bg=BG_COLOR)
+        
+        # Add some padding around the window
+        self.main_frame = tk.Frame(root, bg=BG_COLOR, padx=40, pady=40)
+        self.main_frame.pack(fill=tk.BOTH, expand=True)
+        
+        self.init_main_screen()
+
+    def clear_screen(self):
+        for widget in self.root.winfo_children():
+            widget.destroy()
+        self.main_frame = tk.Frame(self.root, bg=BG_COLOR, padx=40, pady=40)
+        self.main_frame.pack(fill=tk.BOTH, expand=True)
+
+    def init_main_screen(self):
+        self.clear_screen()
+        
+        # Add a cute header
+        tk.Label(self.main_frame, 
+                text="✨ Welcome! ✨", 
+                font=HEADER_FONT, 
+                bg=BG_COLOR, 
+                fg=HEADER_COLOR).pack(pady=(20, 40))
+        
+        # Create a frame for buttons with cute styling
+        btn_frame = tk.Frame(self.main_frame, bg=BG_COLOR)
+        btn_frame.pack(pady=20)
+        
+        # Login button with cute style
+        login_btn = create_cute_button(btn_frame, "🔑 Login", self.login_screen, width=25, height=2)
+        login_btn.pack(pady=15, ipady=5)
+        
+        # Signup button with cute style
+        signup_btn = create_cute_button(btn_frame, "✍️ Sign Up", self.signup_screen, width=25, height=2)
+        signup_btn.pack(pady=15, ipady=5)
+        
+        # Add some decorative elements
+        tk.Label(self.main_frame, 
+                text="Manage your portfolio with style!", 
+                font=("Arial Rounded MT Bold", 12), 
+                bg=BG_COLOR, 
+                fg=TEXT_COLOR).pack(pady=(40, 0))
+
+    def signup_screen(self):
+        self.clear_screen()
+        
+        # Header with cute styling
+        tk.Label(self.main_frame, 
+                text="✍️ Sign Up", 
+                font=HEADER_FONT, 
+                bg=BG_COLOR, 
+                fg=HEADER_COLOR).pack(pady=(0, 20))
+
+        # Form frame with padding
+        form_frame = tk.Frame(self.main_frame, bg=BG_COLOR)
+        form_frame.pack(pady=10)
+
+        # Username field
+        tk.Label(form_frame, 
+                text="Username:", 
+                bg=BG_COLOR, 
+                fg=TEXT_COLOR,
+                font=LABEL_FONT).grid(row=0, column=0, sticky="w", pady=5)
+        self.signup_user = create_rounded_entry(form_frame)
+        self.signup_user.grid(row=0, column=1, pady=5, padx=10)
+
+        # Password field
+        tk.Label(form_frame, 
+                text="Password:", 
+                bg=BG_COLOR, 
+                fg=TEXT_COLOR,
+                font=LABEL_FONT).grid(row=1, column=0, sticky="w", pady=5)
+        self.signup_pass = create_rounded_entry(form_frame, show="*")
+        self.signup_pass.grid(row=1, column=1, pady=5, padx=10)
+
+        # Verify Password field
+        tk.Label(form_frame, 
+                text="Verify Password:", 
+                bg=BG_COLOR, 
+                fg=TEXT_COLOR,
+                font=LABEL_FONT).grid(row=2, column=0, sticky="w", pady=5)
+        self.verify_pass = create_rounded_entry(form_frame, show="*")
+        self.verify_pass.grid(row=2, column=1, pady=5, padx=10)
+
+        # Password visibility toggle
+        self.pass_visible = False
+        eye_btn_frame = tk.Frame(form_frame, bg=BG_COLOR)
+        eye_btn_frame.grid(row=3, column=1, sticky="e", pady=5)
+        self.eye_button = create_cute_button(eye_btn_frame, "👁 Show Password", self.toggle_password_visibility, width=15)
+        self.eye_button.pack()
+
+        # Button frame
+        btn_frame = tk.Frame(self.main_frame, bg=BG_COLOR, pady=20)
+        btn_frame.pack()
+
+        create_cute_button(btn_frame, "✅ Create Account", self.signup_user_func, width=20).pack(side=tk.LEFT, padx=10)
+        create_cute_button(btn_frame, "🧹 Clear All", self.clear_signup_fields, width=15).pack(side=tk.LEFT, padx=10)
+        create_cute_button(btn_frame, "🔙 Back", self.init_main_screen, width=15).pack(side=tk.LEFT, padx=10)
+
+    def toggle_password_visibility(self):
+        self.pass_visible = not self.pass_visible
+        show = "" if self.pass_visible else "*"
+        self.signup_pass.config(show=show)
+        self.verify_pass.config(show=show)
+        self.eye_button.config(text="🙈 Hide Password" if self.pass_visible else "👁 Show Password")
+
+    def clear_signup_fields(self):
+        self.signup_user.delete(0, tk.END)
+        self.signup_pass.delete(0, tk.END)
+        self.verify_pass.delete(0, tk.END)
+        self.signup_user.focus_set()
+
+    def signup_user_func(self):
+        user = self.signup_user.get()
+        pwd = self.signup_pass.get()
+        verify = self.verify_pass.get()
+
+        if pwd != verify:
+            messagebox.showerror("Error", "Passwords do not match.")
+            self.verify_pass.delete(0, tk.END)
+            self.signup_pass.delete(0, tk.END)
+            self.signup_pass.focus_set()
+            return
+
+        if not is_strong_password(pwd):
+            messagebox.showwarning("Weak Password", 
+                                 "Password must be:\n"
+                                 "- 8+ characters\n"
+                                 "- At least one uppercase letter\n"
+                                 "- At least one lowercase letter\n"
+                                 "- At least one digit\n"
+                                 "- At least one special character")
+            self.signup_pass.delete(0, tk.END)
+            self.verify_pass.delete(0, tk.END)
+            self.signup_pass.focus_set()
+            return
+
+        cursor.execute("SELECT * FROM Users WHERE username = %s", (user,))
+        if cursor.fetchone():
+            messagebox.showerror("Error", "Username already exists.")
+            self.clear_signup_fields()
+            return
+
+        hashed_pwd = hash_password(pwd)
+        cursor.execute("INSERT INTO Users (username, password) VALUES (%s, %s)", (user, hashed_pwd))
+        conn.commit()
+        messagebox.showinfo("Success", "Account created successfully! 🎉")
+        self.init_main_screen()
+
+    def login_screen(self):
+        self.clear_screen()
+        
+        # Header with cute styling
+        tk.Label(self.main_frame, 
+                text="🔑 Login", 
+                font=HEADER_FONT, 
+                bg=BG_COLOR, 
+                fg=HEADER_COLOR).pack(pady=(0, 20))
+
+        # Form frame with padding
+        form_frame = tk.Frame(self.main_frame, bg=BG_COLOR)
+        form_frame.pack(pady=10)
+
+        # Username field
+        tk.Label(form_frame, 
+                text="Username:", 
+                bg=BG_COLOR, 
+                fg=TEXT_COLOR,
+                font=LABEL_FONT).grid(row=0, column=0, sticky="w", pady=5)
+        self.login_user = create_rounded_entry(form_frame)
+        self.login_user.grid(row=0, column=1, pady=5, padx=10)
+
+        # Password field
+        tk.Label(form_frame, 
+                text="Password:", 
+                bg=BG_COLOR, 
+                fg=TEXT_COLOR,
+                font=LABEL_FONT).grid(row=1, column=0, sticky="w", pady=5)
+        self.login_pass = create_rounded_entry(form_frame, show="*")
+        self.login_pass.grid(row=1, column=1, pady=5, padx=10)
+
+        # Password visibility toggle
+        self.login_pass_visible = False
+        eye_btn_frame = tk.Frame(form_frame, bg=BG_COLOR)
+        eye_btn_frame.grid(row=2, column=1, sticky="e", pady=5)
+        self.login_eye_button = create_cute_button(eye_btn_frame, "👁 Show Password", self.toggle_login_password, width=15)
+        self.login_eye_button.pack()
+
+        # Button frame
+        btn_frame = tk.Frame(self.main_frame, bg=BG_COLOR, pady=20)
+        btn_frame.pack()
+
+        create_cute_button(btn_frame, "🚀 Login", self.login_user_func, width=20).pack(side=tk.LEFT, padx=10)
+        create_cute_button(btn_frame, "🧹 Clear All", self.clear_login_fields, width=15).pack(side=tk.LEFT, padx=10)
+        create_cute_button(btn_frame, "🔙 Back", self.init_main_screen, width=15).pack(side=tk.LEFT, padx=10)
+
+    def toggle_login_password(self):
+        self.login_pass_visible = not self.login_pass_visible
+        show = "" if self.login_pass_visible else "*"
+        self.login_pass.config(show=show)
+        self.login_eye_button.config(text="🙈 Hide Password" if self.login_pass_visible else "👁 Show Password")
+
+    def clear_login_fields(self):
+        self.login_user.delete(0, tk.END)
+        self.login_pass.delete(0, tk.END)
+        self.login_user.focus_set()
+
+    def login_user_func(self):
+        user = self.login_user.get()
+        pwd = hash_password(self.login_pass.get())
+
+        cursor.execute("SELECT id FROM Users WHERE username = %s AND password = %s", (user, pwd))
+        result = cursor.fetchone()
+        if result:
+            self.user_id = result[0]
+            self.show_portfolio(user)
+        else:
+            messagebox.showerror("Error", "Invalid username or password.")
+            self.clear_login_fields()
+            
+    def show_portfolio(self, username):
+        self.clear_screen()
+        
+        # Cute welcome header
+        tk.Label(self.main_frame, 
+                text=f"✨ Welcome, {username} ✨", 
+                font=HEADER_FONT, 
+                bg=BG_COLOR, 
+                fg=HEADER_COLOR).pack(pady=(0, 30))
+
+        # Create a frame for the menu buttons
+        menu_frame = tk.Frame(self.main_frame, bg=BG_COLOR)
+        menu_frame.pack(pady=10)
+
+        # Menu buttons with cute icons
+        buttons = [
+            ("📝 Objective", lambda: open_field_editor(self.root, self.user_id, "Objective")),
+            ("📱 Contact Details", lambda: open_field_editor(self.root, self.user_id, "Contact")),
+            ("🛠️ Skills", lambda: open_skills_editor(self.root, self.user_id)),
+            ("💼 Projects", lambda: open_projects_editor(self.root, self.user_id)),
+            ("🏆 Achievements", lambda: open_achievements_editor(self.root, self.user_id)),
+            ("📊 Show Portfolio", lambda: show_progress(self.root, self.user_id))
+        ]
+
+        for label, command in buttons:
+            btn = create_cute_button(menu_frame, label, command, width=25, height=2)
+            btn.pack(pady=8, ipady=5)
+
+        # Logout button
+        logout_frame = tk.Frame(self.main_frame, bg=BG_COLOR, pady=20)
+        logout_frame.pack()
+        create_cute_button(logout_frame, "👋 Logout", self.init_main_screen, width=15).pack()
+
+# -------------------- Main Program Entry ---------------------
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    root.configure(bg=BG_COLOR)
+    
+    # Set window icon (if you have one)
+    try:
+        root.iconbitmap(r'C:\Users\dheks\Downloads\myportfoliologo.ico')
+    except:
+        pass
+    
+    app = LoginApp(root)
+    root.mainloop()
